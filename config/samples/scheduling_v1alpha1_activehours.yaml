@@ -1,0 +1,9 @@
+apiVersion: scheduling.activehours.dev/v1alpha1
+kind: ActiveHours
+metadata:
+  labels:
+    app.kubernetes.io/name: activehours
+    app.kubernetes.io/managed-by: kustomize
+  name: activehours-sample
+spec:
+  # TODO(user): Add fields here
