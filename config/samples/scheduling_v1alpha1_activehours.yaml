@@ -1,3 +1,5 @@
+# Keeps the Deployment named "web" running on weekdays from 09:00 to 19:00
+# India time, and scales it to zero the rest of the time.
 apiVersion: scheduling.activehours.dev/v1alpha1
 kind: ActiveHours
 metadata:
@@ -6,4 +8,25 @@ metadata:
     app.kubernetes.io/managed-by: kustomize
   name: activehours-sample
 spec:
-  # TODO(user): Add fields here
+  targetRef:
+    name: web            # a Deployment in the same namespace
+  timezone: Asia/Kolkata # optional, defaults to UTC
+  schedule:
+    - days: [Mon, Tue, Wed, Thu, Fri]
+      start: "09:00"
+      end: "19:00"
+  # Optional external switch. The operator sends a GET request to the URL and
+  # expects a plain-text answer:
+  #   on   - run the Deployment, whatever the schedule says
+  #   off  - scale to zero, whatever the schedule says
+  #   auto - let the schedule decide
+  # If the URL cannot be reached, the last answer stays in force.
+  #
+  # override:
+  #   type: http
+  #   pollInterval: 60s      # optional, minimum 5s
+  #   http:
+  #     url: https://example.com/switch/dev
+  #     authSecretRef:       # optional: sends "Authorization: Bearer <token>"
+  #       name: switch-token
+  #       key: token

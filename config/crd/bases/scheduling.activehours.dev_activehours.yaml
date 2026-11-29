@@ -14,7 +14,26 @@ spec:
     singular: activehours
   scope: Namespaced
   versions:
-  - name: v1alpha1
+  - additionalPrinterColumns:
+    - jsonPath: .spec.targetRef.name
+      name: Target
+      type: string
+    - jsonPath: .status.state
+      name: State
+      type: string
+    - jsonPath: .status.decidedBy
+      name: Decided By
+      type: string
+    - jsonPath: .status.override.value
+      name: Override
+      type: string
+    - jsonPath: .status.nextTransitionTime
+      name: Next Change
+      type: string
+    - jsonPath: .status.conditions[?(@.type=='Ready')].status
+      name: Ready
+      type: string
+    name: v1alpha1
     schema:
       openAPIV3Schema:
         description: ActiveHours is the Schema for the activehours API
@@ -39,25 +58,140 @@ spec:
           spec:
             description: spec defines the desired state of ActiveHours
             properties:
-              foo:
-                description: foo is an example field of ActiveHours. Edit activehours_types.go
-                  to remove/update
+              override:
+                description: |-
+                  override is an optional external switch. When it says "on" or "off" it wins
+                  over the schedule; when it says "auto" the schedule decides.
+                properties:
+                  http:
+                    description: http holds the settings for type "http".
+                    properties:
+                      authSecretRef:
+                        description: |-
+                          authSecretRef names a Secret holding a token. When set, the request carries
+                          the header "Authorization: Bearer <token>".
+                        properties:
+                          key:
+                            default: token
+                            description: key inside the Secret that holds the token.
+                            maxLength: 253
+                            minLength: 1
+                            type: string
+                          name:
+                            description: name of the Secret.
+                            maxLength: 253
+                            minLength: 1
+                            type: string
+                        required:
+                        - name
+                        type: object
+                      url:
+                        description: url to send the GET request to.
+                        maxLength: 2048
+                        pattern: ^https?://.+
+                        type: string
+                    required:
+                    - url
+                    type: object
+                  pollInterval:
+                    default: 60s
+                    description: pollInterval is how often the switch is read, for
+                      example "60s" or "5m". The minimum is 5s.
+                    type: string
+                    x-kubernetes-validations:
+                    - message: pollInterval must be at least 5s
+                      rule: duration(self) >= duration('5s')
+                  type:
+                    description: type selects where the switch is read from. Each
+                      type has a settings block of the same name.
+                    enum:
+                    - http
+                    type: string
+                required:
+                - type
+                type: object
+                x-kubernetes-validations:
+                - message: http settings are required when type is http
+                  rule: self.type != 'http' || has(self.http)
+              schedule:
+                description: |-
+                  schedule lists the windows during which the target should be running.
+                  Outside every window the target is scaled to zero. With no windows, the
+                  target runs only while the override says "on".
+                items:
+                  description: Window is one period of time during which the target
+                    should be running.
+                  properties:
+                    days:
+                      description: days of the week on which this window starts.
+                      items:
+                        description: Weekday is a three-letter day of the week.
+                        enum:
+                        - Mon
+                        - Tue
+                        - Wed
+                        - Thu
+                        - Fri
+                        - Sat
+                        - Sun
+                        type: string
+                      maxItems: 7
+                      minItems: 1
+                      type: array
+                      x-kubernetes-list-type: set
+                    end:
+                      description: |-
+                        end is the time the window closes, as 24-hour HH:MM in the object's timezone.
+                        If end is the same as or earlier than start, the window closes on the following day.
+                      pattern: ^([01][0-9]|2[0-3]):[0-5][0-9]$
+                      type: string
+                    start:
+                      description: start is the time the window opens, as 24-hour
+                        HH:MM in the object's timezone.
+                      pattern: ^([01][0-9]|2[0-3]):[0-5][0-9]$
+                      type: string
+                  required:
+                  - days
+                  - end
+                  - start
+                  type: object
+                maxItems: 32
+                type: array
+                x-kubernetes-list-type: atomic
+              targetRef:
+                description: targetRef is the Deployment to scale.
+                properties:
+                  name:
+                    description: name of the Deployment, in the same namespace as
+                      the ActiveHours object.
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                type: object
+              timezone:
+                default: UTC
+                description: timezone is the IANA timezone name used to read the schedule,
+                  for example "Asia/Kolkata".
+                maxLength: 64
+                minLength: 1
                 type: string
+            required:
+            - targetRef
             type: object
+            x-kubernetes-validations:
+            - message: at least one of schedule or override is required
+              rule: (has(self.schedule) && size(self.schedule) > 0) || has(self.override)
           status:
             description: status defines the observed state of ActiveHours
             properties:
               conditions:
                 description: |-
                   conditions represent the current state of the ActiveHours resource.
-                  Each condition has a unique type and reflects the status of a specific aspect of the resource.
-
-                  Standard condition types include:
-                  - "Available": the resource is fully functional
-                  - "Progressing": the resource is being created or updated
-                  - "Degraded": the resource failed to reach or maintain its desired state
-
-                  The status of each condition is one of True, False, or Unknown.
+                  "Ready" is True when the desired state was applied to the target, and False
+                  with a reason when something prevented that.
+                  "OverrideReachable" is True when the last read of the external switch worked.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -116,6 +250,44 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              decidedBy:
+                description: decidedBy says whether the schedule or the override produced
+                  the current state.
+                enum:
+                - Schedule
+                - Override
+                type: string
+              nextTransitionTime:
+                description: |-
+                  nextTransitionTime is when the schedule will next open or close a window.
+                  An override can keep the state unchanged past this time.
+                format: date-time
+                type: string
+              override:
+                description: override records the last reading of the external switch.
+                  Absent when no override is configured.
+                properties:
+                  lastCheckTime:
+                    description: lastCheckTime is when the switch was last read, whether
+                      or not the read worked.
+                    format: date-time
+                    type: string
+                  value:
+                    description: value is the last value successfully read. It is
+                      kept when a later read fails.
+                    enum:
+                    - "on"
+                    - "off"
+                    - auto
+                    type: string
+                type: object
+              state:
+                description: state is Active when the target should be running, and
+                  Inactive otherwise.
+                enum:
+                - Active
+                - Inactive
+                type: string
             type: object
         required:
         - spec

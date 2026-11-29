@@ -185,6 +185,8 @@ func main() {
 	if err := (&controller.ActiveHoursReconciler{
 		Client: mgr.GetClient(),
 		Scheme: mgr.GetScheme(),
+		// Read Secrets directly, without caching every Secret in the cluster.
+		SecretReader: mgr.GetAPIReader(),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "activehours")
 		os.Exit(1)
